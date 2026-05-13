@@ -7,34 +7,40 @@ import java.awt.Graphics2D;
 import java.awt.Point;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.geom.AffineTransform;
 import java.util.Timer;
 import java.util.TimerTask;
 
 import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
 
 public class GameVisualizer extends JPanel
 {
     private final Timer m_timer = initTimer();
-    
-    private static Timer initTimer() 
+
+    private static Timer initTimer()
     {
         Timer timer = new Timer("events generator", true);
         return timer;
     }
-    
+
     private volatile double m_robotPositionX = 100;
-    private volatile double m_robotPositionY = 100; 
-    private volatile double m_robotDirection = 0; 
+    private volatile double m_robotPositionY = 100;
+    private volatile double m_robotDirection = 0;
 
     private volatile int m_targetPositionX = 150;
     private volatile int m_targetPositionY = 100;
-    
-    private static final double maxVelocity = 0.1; 
-    private static final double maxAngularVelocity = 0.001; 
-    
-    public GameVisualizer() 
+
+    private static final double maxVelocity = 0.1;
+    private static final double maxAngularVelocity = 0.003;
+
+    private volatile boolean m_atTarget = false;
+
+    public GameVisualizer()
     {
+        setFocusable(true);
+        setRequestFocusEnabled(true);
+        setBackground(Color.WHITE);
+
         m_timer.schedule(new TimerTask()
         {
             @Override
@@ -43,6 +49,7 @@ public class GameVisualizer extends JPanel
                 onRedrawEvent();
             }
         }, 0, 50);
+
         m_timer.schedule(new TimerTask()
         {
             @Override
@@ -51,24 +58,38 @@ public class GameVisualizer extends JPanel
                 onModelUpdateEvent();
             }
         }, 0, 10);
+
         addMouseListener(new MouseAdapter()
         {
             @Override
-            public void mouseClicked(MouseEvent e)
+            public void mousePressed(MouseEvent e)
             {
-                setTargetPosition(e.getPoint());
-                repaint();
+                requestFocusInWindow();
+                handleClick(e.getPoint());
             }
         });
+
         setDoubleBuffered(true);
     }
 
-    protected void setTargetPosition(Point p)
+    private void handleClick(Point clickPoint)
     {
-        m_targetPositionX = p.x;
-        m_targetPositionY = p.y;
+        SwingUtilities.invokeLater(() -> {
+            m_targetPositionX = clickPoint.x;
+            m_targetPositionY = clickPoint.y;
+            m_atTarget = false;
+            repaint();
+        });
     }
-    
+
+    private void boundRobotPosition()
+    {
+        if (m_robotPositionX < 0) m_robotPositionX = 0;
+        if (m_robotPositionX > getWidth()) m_robotPositionX = getWidth();
+        if (m_robotPositionY < 0) m_robotPositionY = 0;
+        if (m_robotPositionY > getHeight()) m_robotPositionY = getHeight();
+    }
+
     protected void onRedrawEvent()
     {
         EventQueue.invokeLater(this::repaint);
@@ -80,38 +101,73 @@ public class GameVisualizer extends JPanel
         double diffY = y1 - y2;
         return Math.sqrt(diffX * diffX + diffY * diffY);
     }
-    
+
     private static double angleTo(double fromX, double fromY, double toX, double toY)
     {
         double diffX = toX - fromX;
         double diffY = toY - fromY;
-        
         return asNormalizedRadians(Math.atan2(diffY, diffX));
     }
-    
+
     protected void onModelUpdateEvent()
     {
-        double distance = distance(m_targetPositionX, m_targetPositionY, 
-            m_robotPositionX, m_robotPositionY);
-        if (distance < 0.5)
+        if (m_atTarget)
         {
             return;
         }
+
+        double distance = distance(m_targetPositionX, m_targetPositionY,
+                m_robotPositionX, m_robotPositionY);
+
+        if (distance < 2.0)
+        {
+            m_robotPositionX = m_targetPositionX;
+            m_robotPositionY = m_targetPositionY;
+            m_atTarget = true;
+            return;
+        }
+
         double velocity = maxVelocity;
-        double angleToTarget = angleTo(m_robotPositionX, m_robotPositionY, m_targetPositionX, m_targetPositionY);
+        double angleToTarget = angleTo(m_robotPositionX, m_robotPositionY,
+                m_targetPositionX, m_targetPositionY);
         double angularVelocity = 0;
-        if (angleToTarget > m_robotDirection)
+
+        double angleDifference = angleToTarget - m_robotDirection;
+
+        while (angleDifference > Math.PI) angleDifference -= 2 * Math.PI;
+        while (angleDifference < -Math.PI) angleDifference += 2 * Math.PI;
+
+        if (Math.abs(angleDifference) > 0.02)
         {
-            angularVelocity = maxAngularVelocity;
+            if (angleDifference > 0)
+            {
+                angularVelocity = maxAngularVelocity;
+            }
+            else
+            {
+                angularVelocity = -maxAngularVelocity;
+            }
         }
-        if (angleToTarget < m_robotDirection)
+
+        if (distance < 30)
         {
-            angularVelocity = -maxAngularVelocity;
+            velocity = maxVelocity * (distance / 30.0);
+            velocity = Math.max(velocity, 0.02);
         }
-        
+
         moveRobot(velocity, angularVelocity, 10);
+        boundRobotPosition();
+
+        double newDistance = distance(m_targetPositionX, m_targetPositionY,
+                m_robotPositionX, m_robotPositionY);
+        if (newDistance < 2.0)
+        {
+            m_robotPositionX = m_targetPositionX;
+            m_robotPositionY = m_targetPositionY;
+            m_atTarget = true;
+        }
     }
-    
+
     private static double applyLimits(double value, double min, double max)
     {
         if (value < min)
@@ -120,28 +176,46 @@ public class GameVisualizer extends JPanel
             return max;
         return value;
     }
-    
+
     private void moveRobot(double velocity, double angularVelocity, double duration)
     {
         velocity = applyLimits(velocity, 0, maxVelocity);
         angularVelocity = applyLimits(angularVelocity, -maxAngularVelocity, maxAngularVelocity);
-        double newX = m_robotPositionX + velocity / angularVelocity * 
-            (Math.sin(m_robotDirection  + angularVelocity * duration) -
-                Math.sin(m_robotDirection));
-        if (!Double.isFinite(newX))
+
+        if (velocity < 0.001)
         {
-            newX = m_robotPositionX + velocity * duration * Math.cos(m_robotDirection);
+            m_robotDirection = asNormalizedRadians(m_robotDirection + angularVelocity * duration);
+            return;
         }
-        double newY = m_robotPositionY - velocity / angularVelocity * 
-            (Math.cos(m_robotDirection  + angularVelocity * duration) -
-                Math.cos(m_robotDirection));
-        if (!Double.isFinite(newY))
+
+        if (Math.abs(angularVelocity) < 1e-10)
         {
-            newY = m_robotPositionY + velocity * duration * Math.sin(m_robotDirection);
+            double newX = m_robotPositionX + velocity * duration * Math.cos(m_robotDirection);
+            double newY = m_robotPositionY + velocity * duration * Math.sin(m_robotDirection);
+            m_robotPositionX = newX;
+            m_robotPositionY = newY;
         }
-        m_robotPositionX = newX;
-        m_robotPositionY = newY;
-        double newDirection = asNormalizedRadians(m_robotDirection + angularVelocity * duration); 
+        else
+        {
+            double newX = m_robotPositionX + velocity / angularVelocity *
+                    (Math.sin(m_robotDirection + angularVelocity * duration) -
+                            Math.sin(m_robotDirection));
+            if (!Double.isFinite(newX))
+            {
+                newX = m_robotPositionX + velocity * duration * Math.cos(m_robotDirection);
+            }
+            double newY = m_robotPositionY - velocity / angularVelocity *
+                    (Math.cos(m_robotDirection + angularVelocity * duration) -
+                            Math.cos(m_robotDirection));
+            if (!Double.isFinite(newY))
+            {
+                newY = m_robotPositionY + velocity * duration * Math.sin(m_robotDirection);
+            }
+            m_robotPositionX = newX;
+            m_robotPositionY = newY;
+        }
+
+        double newDirection = asNormalizedRadians(m_robotDirection + angularVelocity * duration);
         m_robotDirection = newDirection;
     }
 
@@ -157,54 +231,63 @@ public class GameVisualizer extends JPanel
         }
         return angle;
     }
-    
+
     private static int round(double value)
     {
         return (int)(value + 0.5);
     }
-    
+
     @Override
     public void paint(Graphics g)
     {
         super.paint(g);
-        Graphics2D g2d = (Graphics2D)g; 
-        drawRobot(g2d, round(m_robotPositionX), round(m_robotPositionY), m_robotDirection);
+
+        Graphics2D g2d = (Graphics2D) g;
+
+        g2d.setColor(Color.WHITE);
+        g2d.fillRect(0, 0, getWidth(), getHeight());
+
+        g2d.setColor(Color.RED);
+        g2d.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
+
         drawTarget(g2d, m_targetPositionX, m_targetPositionY);
+
+        // Рисуем робота
+        drawRobot(g2d, round(m_robotPositionX), round(m_robotPositionY), m_robotDirection);
     }
-    
-    private static void fillOval(Graphics g, int centerX, int centerY, int diam1, int diam2)
-    {
-        g.fillOval(centerX - diam1 / 2, centerY - diam2 / 2, diam1, diam2);
-    }
-    
-    private static void drawOval(Graphics g, int centerX, int centerY, int diam1, int diam2)
-    {
-        g.drawOval(centerX - diam1 / 2, centerY - diam2 / 2, diam1, diam2);
-    }
-    
+
     private void drawRobot(Graphics2D g, int x, int y, double direction)
     {
-        int robotCenterX = round(m_robotPositionX); 
-        int robotCenterY = round(m_robotPositionY);
-        AffineTransform t = AffineTransform.getRotateInstance(direction, robotCenterX, robotCenterY); 
-        g.setTransform(t);
+        // Сохраняем старую трансформацию
+        java.awt.geom.AffineTransform old = g.getTransform();
+
+        // Применяем поворот
+        g.rotate(direction, x, y);
+
+        // Рисуем робота
         g.setColor(Color.MAGENTA);
-        fillOval(g, robotCenterX, robotCenterY, 30, 10);
+        g.fillOval(x - 15, y - 5, 30, 10);
         g.setColor(Color.BLACK);
-        drawOval(g, robotCenterX, robotCenterY, 30, 10);
+        g.drawOval(x - 15, y - 5, 30, 10);
+
+        // Глаз
         g.setColor(Color.WHITE);
-        fillOval(g, robotCenterX  + 10, robotCenterY, 5, 5);
+        g.fillOval(x + 5, y - 2, 5, 5);
         g.setColor(Color.BLACK);
-        drawOval(g, robotCenterX  + 10, robotCenterY, 5, 5);
+        g.drawOval(x + 5, y - 2, 5, 5);
+
+        // Восстанавливаем трансформацию
+        g.setTransform(old);
     }
-    
+
     private void drawTarget(Graphics2D g, int x, int y)
     {
-        AffineTransform t = AffineTransform.getRotateInstance(0, 0, 0); 
-        g.setTransform(t);
         g.setColor(Color.GREEN);
-        fillOval(g, x, y, 5, 5);
+        g.fillOval(x - 5, y - 5, 10, 10);
         g.setColor(Color.BLACK);
-        drawOval(g, x, y, 5, 5);
+        g.drawOval(x - 5, y - 5, 10, 10);
+
+        g.drawLine(x - 8, y, x + 8, y);
+        g.drawLine(x, y - 8, x, y + 8);
     }
 }
