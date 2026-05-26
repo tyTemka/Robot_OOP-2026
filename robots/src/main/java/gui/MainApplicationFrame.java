@@ -135,19 +135,19 @@ public class MainApplicationFrame extends JFrame {
             Profile.WindowState state = currentProfile.getWindowState(GameWindow.WINDOW_NAME);
             gameWindow = new GameWindow();
 
-            // 1. Сбросить максимизацию и иконку
+            // Сбросить максимизацию и иконку
             safeSetMaximum(gameWindow, false);
             try { gameWindow.setIcon(false); } catch (PropertyVetoException e) {}
 
-            // 2. Установить нормальные границы
+            // Установить нормальные границы
             gameWindow.setBounds(state.x, state.y, state.width, state.height);
 
-            // 3. Восстановить максимизацию
+            // Восстановить максимизацию
             if (state.isMaximum) {
                 safeSetMaximum(gameWindow, true);
             }
 
-            // 4. Восстановить иконификацию (отложенно)
+            // Восстановить иконификацию 
             if (state.isIcon) {
                 SwingUtilities.invokeLater(() -> {
                     try { gameWindow.setIcon(true); } catch (PropertyVetoException e) {}
@@ -249,12 +249,6 @@ public class MainApplicationFrame extends JFrame {
         } catch (PropertyVetoException e) {
             // игнорируем – veto не должно мешать восстановлению
         }
-    }
-    private JInternalFrame findWindowByName(String name) {
-        if (LogWindow.WINDOW_NAME.equals(name)) return logWindow;
-        if (GameWindow.WINDOW_NAME.equals(name)) return gameWindow;
-        // если появятся другие окна – добавить сюда
-        return null;
     }
 
     private Rectangle getRealWindowBounds(JInternalFrame window) {
